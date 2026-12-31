@@ -1,0 +1,23 @@
+{
+  "name": "munora",
+  "version": "1.0.0",
+  "description": "Munora: Local-first Model United Nations chairing, conference administration, and team messaging application.",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "reset-db": "node -e \"const fs=require('fs');if(fs.existsSync('./data/munora.sqlite'))fs.unlinkSync('./data/munora.sqlite');console.log('Database removed. Run npm start to recreate and seed.');\""
+  },
+  "keywords": [
+    "mun",
+    "model-un",
+    "chairing",
+    "conference",
+    "munora"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@libsql/client": "^0.18.0",
+    "express": "^5.2.1"
+  }
+}
