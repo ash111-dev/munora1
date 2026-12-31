@@ -1,0 +1,24 @@
+{
+  "name": "Munora - Model United Nations Desk",
+  "short_name": "Munora",
+  "description": "Local-first chairing, conference administration, and team messaging desk for Model United Nations.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8f6f1",
+  "theme_color": "#1b2f4a",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/images/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/images/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
