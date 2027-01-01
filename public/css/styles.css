@@ -1711,3 +1711,13 @@ img {
     padding: 9px 4px;
   }
 }
+
+.msg-action {
+  background: none;
+  border: 0;
+  padding: 0 2px;
+  font: inherit;
+  color: var(--ink-muted);
+  text-decoration: underline;
+  cursor: pointer;
+}

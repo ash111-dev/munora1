@@ -3,6 +3,7 @@ const os = require('os');
 const path = require('path');
 const { initDb, DB_PATH, IS_CLOUD } = require('./db');
 const { seedIfEmpty } = require('./seed');
+const { startMessageCleanup } = require('./retention');
 const { requireAuth } = require('./auth');
 const { addClient, removeClient, broadcast, getOnlineUserIds } = require('./events');
 
@@ -30,6 +31,7 @@ function getLocalLanUrls(port) {
 async function start() {
   await initDb();
   await seedIfEmpty();
+  startMessageCleanup();
 
   const app = express();
   app.set('trust proxy', 1);

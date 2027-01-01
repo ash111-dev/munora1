@@ -218,6 +218,11 @@ function startAuthenticatedSession(user) {
         showToast(`${payload.message.sender_name}: ${payload.message.body.slice(0, 60)}`);
       }
     },
+    message_changed: (payload) => {
+      if (activeViewController && activeViewController.handleLiveEvent) {
+        activeViewController.handleLiveEvent('message_changed', payload);
+      }
+    },
     oc_request_update: (payload) => {
       refreshRequestBadge();
       if (activeViewController && activeViewController.handleLiveEvent) {

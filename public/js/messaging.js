@@ -152,6 +152,61 @@ export function createMessagingView(container, { user, onUnreadCountChange }) {
     }
   }
 
+  // Redraws without losing what is being typed or jumping away from the current scroll position.
+  function redraw() {
+    const input = container.querySelector('#msg-input');
+    const draft = input ? input.value : '';
+    const focused = input && document.activeElement === input;
+    const top = container.querySelector('#msg-feed')?.scrollTop;
+    render();
+    const next = container.querySelector('#msg-input');
+    if (next) {
+      next.value = draft;
+      if (focused) next.focus();
+    }
+    const feed = container.querySelector('#msg-feed');
+    if (feed && top !== undefined) feed.scrollTop = top;
+  }
+
+  function applyMessageChange(change) {
+    if (!state.messages.some((m) => m.id === change.id)) return;
+    state.messages = change.deleted
+      ? state.messages.filter((m) => m.id !== change.id)
+      : state.messages.map((m) => (m.id === change.id ? { ...m, body: change.body, edited_at: change.edited_at } : m));
+    redraw();
+  }
+
+  function openEditMessage(message) {
+    openModal(
+      'Edit Message',
+      `
+        <form id="edit-msg-form">
+          <div class="form-field">
+            <label for="edit-msg-body">Message</label>
+            <textarea id="edit-msg-body" class="textarea" rows="4" required>${esc(message.body)}</textarea>
+          </div>
+          <div class="modal-actions">
+            <button type="submit" class="btn btn-primary">Save</button>
+          </div>
+        </form>
+      `,
+      (modalEl, close) => {
+        modalEl.querySelector('#edit-msg-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          try {
+            const saved = await api.patch(`/api/messaging/messages/${message.id}`, {
+              body: modalEl.querySelector('#edit-msg-body').value.trim()
+            });
+            close();
+            applyMessageChange(saved);
+          } catch (err) {
+            showToast(err.message, 'error');
+          }
+        });
+      }
+    );
+  }
+
   function scrollFeedToBottom() {
     const feed = container.querySelector('#msg-feed');
     if (feed) {
@@ -290,7 +345,10 @@ export function createMessagingView(container, { user, onUnreadCountChange }) {
                   <div class="msg-meta">
                     <strong>${esc(m.sender_name)}</strong>
                     <span>${esc(m.sender_title || roleLabel(m.sender_role))}${m.sender_committee_code ? ` (${esc(m.sender_committee_code)})` : ''}</span>
-                    <span>${esc(formatTimestamp(m.created_at))}</span>
+                    <span>${esc(formatTimestamp(m.created_at))}${m.edited_at ? ' (edited)' : ''}</span>
+                    ${mine && !isAlert ? `<button type="button" class="msg-action" data-edit-msg="${m.id}">Edit</button>` : ''}
+                    ${mine || (state.selectedType === 'channel' && ['admin', 'secretariat'].includes(user.role))
+                      ? `<button type="button" class="msg-action" data-del-msg="${m.id}">Delete</button>` : ''}
                   </div>
                   <div class="msg-bubble">${esc(m.body)}</div>
                 </div>
@@ -361,6 +419,25 @@ export function createMessagingView(container, { user, onUnreadCountChange }) {
       });
     });
 
+    container.querySelectorAll('[data-edit-msg]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const message = state.messages.find((m) => m.id === Number(btn.dataset.editMsg));
+        if (message) openEditMessage(message);
+      });
+    });
+    container.querySelectorAll('[data-del-msg]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!window.confirm('Delete this message for everyone?')) return;
+        const id = Number(btn.dataset.delMsg);
+        try {
+          await api.del(`/api/messaging/messages/${id}`);
+          applyMessageChange({ id, deleted: true });
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+    });
+
     // Composer submit
     const form = container.querySelector('#msg-compose-form');
     const textarea = container.querySelector('#msg-input');
@@ -423,6 +500,8 @@ export function createMessagingView(container, { user, onUnreadCountChange }) {
             }
           }
         }
+      } else if (eventName === 'message_changed') {
+        applyMessageChange(payload);
       } else if (eventName === 'oc_request_update') {
         bootstrap(true);
       } else if (eventName === 'presence') {

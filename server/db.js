@@ -239,6 +239,11 @@ async function initDb() {
   for (const stmt of SCHEMA_STATEMENTS) {
     await client.execute(stmt);
   }
+  // Added after the first release, so existing databases need the column too.
+  const columns = await all('PRAGMA table_info(messages)');
+  if (!columns.some((c) => c.name === 'edited_at')) {
+    await client.execute('ALTER TABLE messages ADD COLUMN edited_at TEXT');
+  }
   return client;
 }
 

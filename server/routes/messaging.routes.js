@@ -1,6 +1,6 @@
 const express = require('express');
 const { get, all, run } = require('../db');
-const { requireAuth, isAdmin, isEB, isOC } = require('../auth');
+const { requireAuth, isAdmin, isEB, isOC, logAudit } = require('../auth');
 const { broadcast, getOnlineUserIds } = require('../events');
 
 const router = express.Router();
@@ -202,6 +202,55 @@ router.post('/dm/:userId/messages', async (req, res) => {
     (user) => user.id === req.user.id || user.id === partnerId
   );
   res.status(201).json({ message: msg });
+});
+
+// Finds a message the signed-in user is allowed to see, with its channel if it has one.
+async function findVisibleMessage(user, id) {
+  const message = await get('SELECT * FROM messages WHERE id = ?', [id]);
+  if (!message) return null;
+  if (message.channel_id === null) {
+    const mine = message.sender_id === user.id || message.recipient_id === user.id;
+    return mine ? { message, channel: null } : null;
+  }
+  const channel = await get('SELECT * FROM channels WHERE id = ?', [message.channel_id]);
+  return canAccessChannel(user, channel) ? { message, channel } : null;
+}
+
+function emitMessageChange({ message, channel }, change) {
+  broadcast(
+    'message_changed',
+    { id: message.id, ...change },
+    (user) => (channel ? canAccessChannel(user, channel) : user.id === message.sender_id || user.id === message.recipient_id)
+  );
+}
+
+router.patch('/messages/:id', async (req, res) => {
+  const found = await findVisibleMessage(req.user, Number(req.params.id));
+  if (!found) return res.status(404).json({ error: 'Message not found.' });
+  if (found.message.sender_id !== req.user.id || found.message.message_type !== 'chat') {
+    return res.status(403).json({ error: 'You can only edit your own messages.' });
+  }
+  const body = String((req.body && req.body.body) || '').trim();
+  if (!body) return res.status(400).json({ error: 'Message cannot be empty.' });
+
+  await run("UPDATE messages SET body = ?, edited_at = datetime('now') WHERE id = ?", [body, found.message.id]);
+  const { edited_at } = await get('SELECT edited_at FROM messages WHERE id = ?', [found.message.id]);
+  emitMessageChange(found, { body, edited_at });
+  res.json({ id: found.message.id, body, edited_at });
+});
+
+router.delete('/messages/:id', async (req, res) => {
+  const found = await findVisibleMessage(req.user, Number(req.params.id));
+  if (!found) return res.status(404).json({ error: 'Message not found.' });
+  const own = found.message.sender_id === req.user.id;
+  // The admin and Secretary-General can also remove anyone's message from a channel.
+  if (!own && !(isAdmin(req.user) && found.channel)) {
+    return res.status(403).json({ error: 'You can only delete your own messages.' });
+  }
+  await run('DELETE FROM messages WHERE id = ?', [found.message.id]);
+  if (!own) await logAudit(req.user, 'Deleted Message', found.channel.name, `Message #${found.message.id}`);
+  emitMessageChange(found, { deleted: true });
+  res.json({ ok: true });
 });
 
 router.post('/requests', async (req, res) => {
