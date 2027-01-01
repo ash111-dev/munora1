@@ -187,6 +187,9 @@ export function createMessagingView(container, { user, onUnreadCountChange }) {
     openModal(
       'Edit Message',
       `
+        <p style="margin:0 0 12px;color:var(--ink-secondary);font-size:14px;">
+          You can only edit or delete your message within <strong>5 minutes</strong> of sending it.
+        </p>
         <form id="edit-msg-form">
           <div class="form-field">
             <label for="edit-msg-body">Message</label>
@@ -451,8 +454,10 @@ export function createMessagingView(container, { user, onUnreadCountChange }) {
     });
     container.querySelectorAll('[data-del-msg]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        if (!window.confirm('Delete this message for everyone?')) return;
         const id = Number(btn.dataset.delMsg);
+        // Buttons without an expiry belong to the admin or Secretary-General, who have no time limit.
+        const note = btn.dataset.expires ? '\n\nMessages can only be edited or deleted within 5 minutes of sending.' : '';
+        if (!window.confirm(`Delete this message for everyone?${note}`)) return;
         try {
           await api.del(`/api/messaging/messages/${id}`);
           applyMessageChange({ id, deleted: true });
