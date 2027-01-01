@@ -10,6 +10,15 @@ function removeClient(client) {
   clients.delete(client);
 }
 
+function disconnectUser(userId) {
+  for (const client of clients) {
+    if (client.user && Number(client.user.id) === Number(userId)) {
+      clients.delete(client);
+      client.res.end();
+    }
+  }
+}
+
 function broadcast(eventName, payload, filterFn = null) {
   const data = JSON.stringify(payload);
   const frame = `event: ${eventName}\ndata: ${data}\n\n`;
@@ -34,6 +43,7 @@ function getOnlineUserIds() {
 module.exports = {
   addClient,
   removeClient,
+  disconnectUser,
   broadcast,
   getOnlineUserIds
 };

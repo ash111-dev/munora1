@@ -27,9 +27,19 @@ export function createAdminView(container, { user, onInspectCommittee }) {
     return 'badge-muted';
   }
 
-  function openNewCommitteeModal() {
+  function confirmAndDelete(url, question, doneMessage) {
+    if (!window.confirm(question)) return;
+    api.del(url)
+      .then(() => {
+        showToast(doneMessage, 'success');
+        loadOverview();
+      })
+      .catch((err) => showToast(err.message, 'error'));
+  }
+
+  function openCommitteeModal(committee = null) {
     openModal(
-      'Create Committee',
+      committee ? `Edit ${committee.code}` : 'Create Committee',
       `
         <form id="new-committee-form">
           <div class="grid-equal" style="gap:12px;">
@@ -62,25 +72,33 @@ export function createAdminView(container, { user, onInspectCommittee }) {
           </div>
           <div class="modal-actions">
             <button type="button" class="btn btn-secondary" id="nc-cancel">Cancel</button>
-            <button type="submit" class="btn btn-primary">Create Committee</button>
+            <button type="submit" class="btn btn-primary">${committee ? 'Save Changes' : 'Create Committee'}</button>
           </div>
         </form>
       `,
       (modalEl, close) => {
         modalEl.querySelector('#nc-cancel').addEventListener('click', close);
+        if (committee) {
+          const form = modalEl.querySelector('#new-committee-form');
+          for (const key of ['code', 'room', 'name', 'agenda', 'total_sessions', 'default_speaking_time']) {
+            form.elements[key].value = committee[key];
+          }
+        }
         modalEl.querySelector('#new-committee-form').addEventListener('submit', async (e) => {
           e.preventDefault();
-          const f = e.currentTarget;
+          const f = e.currentTarget.elements;
           try {
-            await api.post('/api/admin/committees', {
+            const payload = {
               code: f.code.value.trim(),
               room: f.room.value.trim(),
               name: f.name.value.trim(),
               agenda: f.agenda.value.trim(),
               total_sessions: Number(f.total_sessions.value),
               default_speaking_time: Number(f.default_speaking_time.value)
-            });
-            showToast('Committee and EB chat channel created.', 'success');
+            };
+            if (committee) await api.patch(`/api/admin/committees/${committee.id}`, payload);
+            else await api.post('/api/admin/committees', payload);
+            showToast(committee ? 'Committee updated.' : 'Committee and EB chat channel created.', 'success');
             close();
             loadOverview();
           } catch (err) {
@@ -91,10 +109,10 @@ export function createAdminView(container, { user, onInspectCommittee }) {
     );
   }
 
-  function openNewUserModal() {
+  function openUserModal(account = null) {
     const committees = state.data.committees || [];
     openModal(
-      'Create Conference Account',
+      account ? `Edit ${account.username}` : 'Create Conference Account',
       `
         <form id="new-user-form">
           <div class="form-field">
@@ -107,8 +125,8 @@ export function createAdminView(container, { user, onInspectCommittee }) {
               <input id="nu-username" name="username" type="text" class="input" placeholder="e.g. chair.disec" required>
             </div>
             <div class="form-field">
-              <label for="nu-password">Password</label>
-              <input id="nu-password" name="password" type="text" class="input" placeholder="Min 6 characters" required>
+              <label for="nu-password">${account ? 'New Password' : 'Password'}</label>
+              <input id="nu-password" name="password" type="text" class="input" placeholder="${account ? 'Leave empty to keep' : 'Min 6 characters'}" minlength="6" ${account ? '' : 'required'}>
             </div>
           </div>
           <div class="grid-equal" style="gap:12px;">
@@ -119,7 +137,7 @@ export function createAdminView(container, { user, onInspectCommittee }) {
                 <option value="vice_chair">Vice-Chair (Assigned Committee)</option>
                 <option value="director">Director (Assigned Committee)</option>
                 <option value="oc_logistics">OC Logistics (Messaging Only)</option>
-                <option value="secretariat">Secretariat (Full Oversight)</option>
+                <option value="secretariat">Secretary-General / Secretariat (Full Oversight)</option>
                 <option value="admin">Head of IT / Admin</option>
               </select>
             </div>
@@ -135,9 +153,18 @@ export function createAdminView(container, { user, onInspectCommittee }) {
               ${committees.map((c) => `<option value="${c.id}">${esc(c.code)} - ${esc(c.name)}</option>`).join('')}
             </select>
           </div>
+          ${account ? `
+            <div class="form-field">
+              <label for="nu-active">Account Status</label>
+              <select id="nu-active" name="is_active" class="select">
+                <option value="1">Active</option>
+                <option value="0">Disabled (cannot sign in)</option>
+              </select>
+            </div>
+          ` : ''}
           <div class="modal-actions">
             <button type="button" class="btn btn-secondary" id="nu-cancel">Cancel</button>
-            <button type="submit" class="btn btn-primary">Create Account</button>
+            <button type="submit" class="btn btn-primary">${account ? 'Save Changes' : 'Create Account'}</button>
           </div>
         </form>
       `,
@@ -145,6 +172,14 @@ export function createAdminView(container, { user, onInspectCommittee }) {
         modalEl.querySelector('#nu-cancel').addEventListener('click', close);
         const roleSel = modalEl.querySelector('#nu-role');
         const commWrap = modalEl.querySelector('#nu-comm-wrap');
+        if (account) {
+          const form = modalEl.querySelector('#new-user-form');
+          for (const key of ['full_name', 'username', 'role', 'title']) {
+            form.elements[key].value = account[key] || '';
+          }
+          form.elements.committee_id.value = account.committee_id || '';
+          form.elements.is_active.value = account.is_active ? '1' : '0';
+        }
         const toggleComm = () => {
           const needsComm = ['chair', 'vice_chair', 'director'].includes(roleSel.value);
           commWrap.style.display = needsComm ? 'block' : 'none';
@@ -154,17 +189,23 @@ export function createAdminView(container, { user, onInspectCommittee }) {
 
         modalEl.querySelector('#new-user-form').addEventListener('submit', async (e) => {
           e.preventDefault();
-          const f = e.currentTarget;
+          const f = e.currentTarget.elements;
           try {
-            await api.post('/api/admin/users', {
+            const payload = {
               full_name: f.full_name.value.trim(),
               username: f.username.value.trim(),
               password: f.password.value,
               role: f.role.value,
               title: f.title.value.trim(),
               committee_id: f.committee_id.value ? Number(f.committee_id.value) : null
-            });
-            showToast('Conference account created.', 'success');
+            };
+            if (account) {
+              payload.is_active = f.is_active.value === '1';
+              await api.patch(`/api/admin/users/${account.id}`, payload);
+            } else {
+              await api.post('/api/admin/users', payload);
+            }
+            showToast(account ? 'Account updated.' : 'Conference account created.', 'success');
             close();
             loadOverview();
           } catch (err) {
@@ -189,6 +230,7 @@ export function createAdminView(container, { user, onInspectCommittee }) {
         </div>
       </div>
 
+      ${committees.length === 0 ? '<div class="card"><div class="empty-state">No committees yet. Use "+ New Committee" to create the first one.</div></div>' : ''}
       <div class="committee-grid">
         ${committees.map((c) => `
           <div class="comm-card">
@@ -231,7 +273,11 @@ export function createAdminView(container, { user, onInspectCommittee }) {
 
             <div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto;padding-top:6px;">
               ${c.open_requests > 0 ? `<span class="badge badge-red">${c.open_requests} Open Call${c.open_requests > 1 ? 's' : ''}</span>` : '<span></span>'}
-              <button type="button" class="btn btn-primary btn-sm" data-inspect-comm="${c.id}">Inspect Desk</button>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-secondary btn-sm" data-edit-comm="${c.id}">Edit</button>
+                <button type="button" class="btn btn-danger btn-sm" data-del-comm="${c.id}">Delete</button>
+                <button type="button" class="btn btn-primary btn-sm" data-inspect-comm="${c.id}">Inspect Desk</button>
+              </div>
             </div>
           </div>
         `).join('')}
@@ -260,6 +306,7 @@ export function createAdminView(container, { user, onInspectCommittee }) {
                 <th>Assigned Committee</th>
                 <th>Status</th>
                 <th>Reassign</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -291,6 +338,10 @@ export function createAdminView(container, { user, onInspectCommittee }) {
                           `).join('')}
                         </select>
                       ` : '<span style="color:var(--ink-muted);font-size:13px;">N/A</span>'}
+                    </td>
+                    <td style="white-space:nowrap;">
+                      <button type="button" class="btn btn-secondary btn-sm" data-edit-user="${u.id}">Edit</button>
+                      ${u.id === user.id ? '' : `<button type="button" class="btn btn-danger btn-sm" data-del-user="${u.id}">Delete</button>`}
                     </td>
                   </tr>
                 `;
@@ -351,11 +402,11 @@ export function createAdminView(container, { user, onInspectCommittee }) {
           <div>
             <div class="banner-kicker">
               <span class="badge badge-navy">${esc(user.title || roleLabel(user.role))}</span>
-              <span>Local SQLite Database (data/munora.sqlite)</span>
+              <span>Conference administration</span>
             </div>
             <h1 class="banner-title">Secretariat &amp; IT Oversight Panel</h1>
             <p class="banner-agenda">
-              Monitor every committee room, check assigned chairs, manage conference accounts, and download local backups in one place.
+              Monitor every committee room, check assigned chairs, manage conference accounts, and download backups in one place.
             </p>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
@@ -407,10 +458,39 @@ export function createAdminView(container, { user, onInspectCommittee }) {
       });
     });
     const addCommBtn = container.querySelector('#add-committee-btn');
-    if (addCommBtn) addCommBtn.addEventListener('click', openNewCommitteeModal);
+    if (addCommBtn) addCommBtn.addEventListener('click', () => openCommitteeModal());
 
     const addUserBtn = container.querySelector('#add-user-btn');
-    if (addUserBtn) addUserBtn.addEventListener('click', openNewUserModal);
+    if (addUserBtn) addUserBtn.addEventListener('click', () => openUserModal());
+
+    const findCommittee = (id) => state.data.committees.find((c) => c.id === Number(id));
+    const findUser = (id) => state.data.users.find((u) => u.id === Number(id));
+    container.querySelectorAll('[data-edit-comm]').forEach((btn) => {
+      btn.addEventListener('click', () => openCommitteeModal(findCommittee(btn.dataset.editComm)));
+    });
+    container.querySelectorAll('[data-del-comm]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const c = findCommittee(btn.dataset.delComm);
+        confirmAndDelete(
+          `/api/admin/committees/${c.id}`,
+          `Delete ${c.code}? Its delegates, motions, caucuses, notes and committee chat are erased for good. Chair accounts stay, unassigned.`,
+          'Committee deleted.'
+        );
+      });
+    });
+    container.querySelectorAll('[data-edit-user]').forEach((btn) => {
+      btn.addEventListener('click', () => openUserModal(findUser(btn.dataset.editUser)));
+    });
+    container.querySelectorAll('[data-del-user]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const u = findUser(btn.dataset.delUser);
+        confirmAndDelete(
+          `/api/admin/users/${u.id}`,
+          `Delete ${u.username}? Their messages and room requests are erased too. To keep the history, use Edit and disable the account instead.`,
+          'Account deleted.'
+        );
+      });
+    });
 
     container.querySelectorAll('[data-inspect-comm]').forEach((btn) => {
       btn.addEventListener('click', () => {

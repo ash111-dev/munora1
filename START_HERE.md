@@ -24,7 +24,7 @@ munora/
     db.js                          (sql.js schema & atomic disk persistence)
     auth.js                        (scrypt password hashing, HttpOnly cookie sessions, RBAC)
     events.js                      (in-memory SSE broadcast helper)
-    seed.js                        (initial conference sample data)
+    seed.js                        (first admin account and shared channels)
     routes/
       auth.routes.js               (/api/auth/*)
       committee.routes.js          (/api/committees/* - blocks oc_logistics with 403)

@@ -1,5 +1,5 @@
 const express = require('express');
-const { get, all, run } = require('../db');
+const { get, run } = require('../db');
 const {
   EB_ROLES,
   ADMIN_ROLES,
@@ -81,17 +81,12 @@ router.post('/logout', requireAuth, async (req, res) => {
 router.get('/session', async (req, res) => {
   const session = await getAuthenticatedUser(req);
   if (!session) {
-    return res.json({
-      authenticated: false,
-      user: null,
-      show_demo: process.env.SHOW_DEMO_ACCOUNTS !== 'false'
-    });
+    return res.json({ authenticated: false, user: null });
   }
   await run("UPDATE users SET last_seen_at = datetime('now') WHERE id = ?", [session.user.id]);
   res.json({
     authenticated: true,
-    user: session.user,
-    show_demo: process.env.SHOW_DEMO_ACCOUNTS !== 'false'
+    user: session.user
   });
 });
 
@@ -99,21 +94,6 @@ router.get('/session', async (req, res) => {
 router.get('/me', requireAuth, async (req, res) => {
   await run("UPDATE users SET last_seen_at = datetime('now') WHERE id = ?", [req.user.id]);
   res.json({ user: req.user });
-});
-
-// GET /api/auth/demo-accounts
-router.get('/demo-accounts', async (req, res) => {
-  if (process.env.SHOW_DEMO_ACCOUNTS === 'false') {
-    return res.json({ accounts: [] });
-  }
-  const rows = await all(
-    `SELECT u.username, u.full_name, u.role, u.title, c.code AS committee_code
-     FROM users u
-     LEFT JOIN committees c ON c.id = u.committee_id
-     WHERE u.is_active = 1
-     ORDER BY u.id ASC`
-  );
-  res.json({ accounts: rows });
 });
 
 module.exports = router;

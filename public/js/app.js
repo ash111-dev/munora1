@@ -248,11 +248,8 @@ function startAuthenticatedSession(user) {
   renderShell();
 }
 
-let showDemoAccounts = true;
-
 function showLogin() {
   renderLogin(appEl, {
-    showDemoAccounts,
     onLogin: (user) => {
       showToast(`Welcome, ${user.full_name}.`, 'success');
       startAuthenticatedSession(user);
@@ -266,9 +263,6 @@ async function boot() {
   }
   try {
     const res = await api.get('/api/auth/session');
-    if (typeof res.show_demo === 'boolean') {
-      showDemoAccounts = res.show_demo;
-    }
     if (res && res.authenticated && res.user) {
       startAuthenticatedSession(res.user);
     } else {

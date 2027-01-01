@@ -15,20 +15,9 @@ Munora is a local-first Model United Nations (MUN) chairing desk, Secretariat ad
 
 The terminal will also print a `Mobile:` address such as `http://192.168.1.12:3000`. Any phone or tablet connected to the same Wi-Fi network can open that address and install Munora via "Add to Home Screen".
 
-## Sample Login Accounts
+## First Sign In
 
-All passwords are hashed with per-user salted `scrypt` inside `data/munora.sqlite`.
-
-| Role Tab | Username | Password | Access |
-| --- | --- | --- | --- |
-| Chair / EB | `chair.unsc` | `Munora2026!` | UNSC committee desk + Messaging |
-| Chair / EB | `vc.unsc` | `Munora2026!` | UNSC committee desk + Messaging |
-| Chair / EB | `chair.unhrc` | `Munora2026!` | UNHRC committee desk + Messaging |
-| Chair / EB | `chair.ecosoc` | `Munora2026!` | ECOSOC committee desk + Messaging |
-| OC Logistics | `oc.logistics1` | `Logistics2026!` | Messaging & room calls only |
-| OC Logistics | `oc.logistics2` | `Logistics2026!` | Messaging & room calls only |
-| Secretariat / IT | `admin` | `Admin2026!` | Full Admin Panel + all committees + Messaging |
-| Secretariat / IT | `secgen` | `SecGen2026!` | Full Admin Panel + all committees + Messaging |
+A new, empty database gets exactly one account: username `admin` (Secretariat / IT tab). Its password is not written anywhere in this project. Create the Secretary-General, committees and all other accounts from the Admin Panel, which can also edit, disable and delete them.
 
 ## Key Features
 
@@ -43,7 +32,7 @@ All passwords are hashed with per-user salted `scrypt` inside `data/munora.sqlit
 
 - `npm start`: Start the server and serve both API and frontend on port 3000.
 - `npm run dev`: Start with Node file watching during development.
-- `npm run reset-db`: Delete `data/munora.sqlite` so the next `npm start` recreates fresh sample data.
+- `npm run reset-db`: Delete `data/munora.sqlite` so the next `npm start` starts again with only the admin account.
 
 ## Free 24/7 Online Hosting (Turso + Render)
 

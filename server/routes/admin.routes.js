@@ -1,11 +1,33 @@
 const express = require('express');
-const { get, all, run } = require('../db');
+const { get, all, run, batch } = require('../db');
 const { requireAuth, requireRole, hashPassword, sanitizeUser, logAudit } = require('../auth');
-const { getOnlineUserIds, broadcast } = require('../events');
+const { getOnlineUserIds, broadcast, disconnectUser } = require('../events');
 
 const router = express.Router();
 
 router.use(requireAuth, requireRole('admin', 'secretariat'));
+
+const ROLE_TITLES = {
+  chair: 'Chair',
+  vice_chair: 'Vice-Chair',
+  director: 'Director',
+  secretariat: 'Secretary-General',
+  admin: 'Head of IT',
+  oc_logistics: 'OC Logistics'
+};
+const BOARD_ROLES = ['chair', 'vice_chair', 'director'];
+const MIN_PASSWORD = 6;
+
+const channelSlug = (code) => `${code.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-eb`;
+const clamp = (value, min, max, fallback) => Math.max(min, Math.min(max, Number(value) || fallback));
+
+async function hasOtherAdmin(id) {
+  return Boolean(await get("SELECT id FROM users WHERE role = 'admin' AND is_active = 1 AND id <> ?", [id]));
+}
+
+async function committeeExists(id) {
+  return Boolean(await get('SELECT id FROM committees WHERE id = ?', [id]));
+}
 
 router.get('/overview', async (req, res) => {
   const committees = await all('SELECT * FROM committees ORDER BY code ASC');
@@ -109,7 +131,7 @@ router.post('/committees', async (req, res) => {
       [code, name, agenda, room, totalSessions, defaultSpeaking]
     );
     const committeeId = result.lastInsertRowid;
-    const slug = `${code.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-eb`;
+    const slug = channelSlug(code);
     await run(
       'INSERT OR IGNORE INTO channels (slug, name, description, scope, committee_id) VALUES (?, ?, ?, ?, ?)',
       [slug, slug, `Internal coordination for the ${code} Executive Board and Secretariat.`, 'committee', committeeId]
@@ -128,21 +150,62 @@ router.patch('/committees/:id', async (req, res) => {
   if (!existing) return res.status(404).json({ error: 'Committee not found.' });
 
   const b = req.body || {};
+  const text = (key) => (b[key] !== undefined ? String(b[key]).trim() : existing[key]);
+  const code = text('code').toUpperCase();
+  const name = text('name');
+  if (!code || !name) {
+    return res.status(400).json({ error: 'Committee code and full name are required.' });
+  }
+  if (await get('SELECT id FROM committees WHERE code = ? AND id <> ?', [code, id])) {
+    return res.status(409).json({ error: 'A committee with that code already exists.' });
+  }
+
   await run(
     `UPDATE committees
-     SET name = ?, agenda = ?, room = ?, total_sessions = ?, default_speaking_time = ?, updated_at = datetime('now')
+     SET code = ?, name = ?, agenda = ?, room = ?, total_sessions = ?, default_speaking_time = ?, updated_at = datetime('now')
      WHERE id = ?`,
     [
-      b.name !== undefined ? String(b.name).trim() : existing.name,
-      b.agenda !== undefined ? String(b.agenda).trim() : existing.agenda,
-      b.room !== undefined ? String(b.room).trim() : existing.room,
-      b.total_sessions !== undefined ? Math.max(1, Number(b.total_sessions) || 4) : existing.total_sessions,
-      b.default_speaking_time !== undefined ? Math.max(15, Number(b.default_speaking_time) || 60) : existing.default_speaking_time,
+      code,
+      name,
+      text('agenda'),
+      text('room'),
+      b.total_sessions !== undefined ? clamp(b.total_sessions, 1, 20, 4) : existing.total_sessions,
+      b.default_speaking_time !== undefined ? clamp(b.default_speaking_time, 15, 600, 60) : existing.default_speaking_time,
       id
     ]
   );
-  await logAudit(req.user, 'Updated Committee', existing.code, 'Updated committee details.');
+  if (code !== existing.code) {
+    const slug = channelSlug(code);
+    await run(
+      "UPDATE OR IGNORE channels SET slug = ?, name = ?, description = ? WHERE committee_id = ? AND scope = 'committee'",
+      [slug, slug, `Internal coordination for the ${code} Executive Board and Secretariat.`, id]
+    );
+  }
+  await logAudit(req.user, 'Updated Committee', code, 'Updated committee details.');
   broadcast('admin_update', { reason: 'committee_updated' });
+  res.json({ ok: true });
+});
+
+router.delete('/committees/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  const existing = await get('SELECT * FROM committees WHERE id = ?', [id]);
+  if (!existing) return res.status(404).json({ error: 'Committee not found.' });
+
+  const remove = (sql) => ({ sql, args: [id] });
+  await batch([
+    remove('DELETE FROM speakers_list WHERE committee_id = ?'),
+    remove('DELETE FROM delegates WHERE committee_id = ?'),
+    remove('DELETE FROM caucuses WHERE committee_id = ?'),
+    remove('DELETE FROM motions WHERE committee_id = ?'),
+    remove('DELETE FROM session_logs WHERE committee_id = ?'),
+    remove('DELETE FROM messages WHERE channel_id IN (SELECT id FROM channels WHERE committee_id = ?)'),
+    remove('DELETE FROM channels WHERE committee_id = ?'),
+    remove('UPDATE oc_requests SET committee_id = NULL WHERE committee_id = ?'),
+    remove('UPDATE users SET committee_id = NULL WHERE committee_id = ?'),
+    remove('DELETE FROM committees WHERE id = ?')
+  ]);
+  await logAudit(req.user, 'Deleted Committee', existing.code, existing.name);
+  broadcast('admin_update', { reason: 'committee_deleted' });
   res.json({ ok: true });
 });
 
@@ -160,17 +223,22 @@ router.post('/users', async (req, res) => {
   if (!username || !password || !fullName) {
     return res.status(400).json({ error: 'Username, password, and full name are required.' });
   }
-  const validRoles = ['chair', 'vice_chair', 'director', 'secretariat', 'admin', 'oc_logistics'];
-  if (!validRoles.includes(role)) {
+  if (password.length < MIN_PASSWORD) {
+    return res.status(400).json({ error: `Password must be at least ${MIN_PASSWORD} characters.` });
+  }
+  if (!ROLE_TITLES[role]) {
     return res.status(400).json({ error: 'Invalid role selected.' });
   }
-  const finalCommitteeId = role === 'oc_logistics' || role === 'admin' || role === 'secretariat' ? null : committeeId;
+  const finalCommitteeId = BOARD_ROLES.includes(role) ? committeeId : null;
+  if (finalCommitteeId && !(await committeeExists(finalCommitteeId))) {
+    return res.status(400).json({ error: 'That committee does not exist.' });
+  }
 
   try {
     const result = await run(
       `INSERT INTO users (username, password_hash, full_name, role, title, committee_id, email, phone)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [username, hashPassword(password), fullName, role, title || role, finalCommitteeId, email, phone]
+      [username, hashPassword(password), fullName, role, title || ROLE_TITLES[role], finalCommitteeId, email, phone]
     );
     await logAudit(req.user, 'Created Account', username, `Role: ${role}${finalCommitteeId ? `, Committee #${finalCommitteeId}` : ''}`);
     broadcast('admin_update', { reason: 'user_created' });
@@ -186,26 +254,78 @@ router.patch('/users/:id', async (req, res) => {
   if (!existing) return res.status(404).json({ error: 'User not found.' });
 
   const b = req.body || {};
-  const role = b.role !== undefined ? String(b.role) : existing.role;
-  const fullName = b.full_name !== undefined ? String(b.full_name).trim() : existing.full_name;
-  const title = b.title !== undefined ? String(b.title).trim() : existing.title;
-  const committeeId = b.committee_id !== undefined ? (b.committee_id ? Number(b.committee_id) : null) : existing.committee_id;
-  const finalCommitteeId = role === 'oc_logistics' || role === 'admin' || role === 'secretariat' ? null : committeeId;
+  const text = (key) => (b[key] !== undefined ? String(b[key]).trim() : existing[key]);
+  const role = text('role');
+  const username = text('username').toLowerCase();
+  const fullName = text('full_name');
+  const password = b.password ? String(b.password) : '';
   const isActive = b.is_active !== undefined ? (b.is_active ? 1 : 0) : existing.is_active;
+  const committeeId = b.committee_id !== undefined ? (b.committee_id ? Number(b.committee_id) : null) : existing.committee_id;
+  const finalCommitteeId = BOARD_ROLES.includes(role) ? committeeId : null;
 
-  if (b.password && String(b.password).length >= 6) {
-    await run('UPDATE users SET password_hash = ? WHERE id = ?', [hashPassword(String(b.password)), id]);
+  if (!ROLE_TITLES[role]) return res.status(400).json({ error: 'Invalid role selected.' });
+  if (!username || !fullName) return res.status(400).json({ error: 'Username and full name are required.' });
+  if (password && password.length < MIN_PASSWORD) {
+    return res.status(400).json({ error: `Password must be at least ${MIN_PASSWORD} characters.` });
+  }
+  if (id === req.user.id && (role !== existing.role || !isActive)) {
+    return res.status(400).json({ error: 'You cannot change your own role or disable your own account.' });
+  }
+  if (existing.role === 'admin' && (role !== 'admin' || !isActive) && !(await hasOtherAdmin(id))) {
+    return res.status(400).json({ error: 'At least one active admin account must remain.' });
+  }
+  if (finalCommitteeId && !(await committeeExists(finalCommitteeId))) {
+    return res.status(400).json({ error: 'That committee does not exist.' });
+  }
+  if (await get('SELECT id FROM users WHERE LOWER(username) = ? AND id <> ?', [username, id])) {
+    return res.status(409).json({ error: 'That username is already in use.' });
   }
 
   await run(
     `UPDATE users
-     SET full_name = ?, role = ?, title = ?, committee_id = ?, is_active = ?
+     SET username = ?, full_name = ?, role = ?, title = ?, committee_id = ?, is_active = ?
      WHERE id = ?`,
-    [fullName, role, title, finalCommitteeId, isActive, id]
+    [username, fullName, role, text('title') || ROLE_TITLES[role], finalCommitteeId, isActive, id]
   );
 
-  await logAudit(req.user, 'Updated Account', existing.username, `Role: ${role}, Active: ${Boolean(isActive)}`);
+  if (password) {
+    await run('UPDATE users SET password_hash = ? WHERE id = ?', [hashPassword(password), id]);
+  }
+  // A new password or a disabled account signs that person out everywhere (except your own current session).
+  if (password || !isActive) {
+    await run('DELETE FROM auth_sessions WHERE user_id = ? AND token <> ?', [id, req.authToken]);
+    if (id !== req.user.id) disconnectUser(id);
+  }
+
+  await logAudit(req.user, 'Updated Account', username, `Role: ${role}, Active: ${Boolean(isActive)}`);
   broadcast('admin_update', { reason: 'user_updated' });
+  res.json({ ok: true });
+});
+
+router.delete('/users/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  const existing = await get('SELECT * FROM users WHERE id = ?', [id]);
+  if (!existing) return res.status(404).json({ error: 'User not found.' });
+  if (id === req.user.id) {
+    return res.status(400).json({ error: 'You cannot delete your own account.' });
+  }
+  if (existing.role === 'admin' && !(await hasOtherAdmin(id))) {
+    return res.status(400).json({ error: 'At least one active admin account must remain.' });
+  }
+
+  const remove = (sql, args = [id]) => ({ sql, args });
+  await batch([
+    remove('DELETE FROM auth_sessions WHERE user_id = ?'),
+    remove('DELETE FROM messages WHERE sender_id = ? OR recipient_id = ?', [id, id]),
+    remove('DELETE FROM oc_requests WHERE requested_by_id = ?'),
+    remove('UPDATE oc_requests SET acknowledged_by_id = NULL WHERE acknowledged_by_id = ?'),
+    remove('UPDATE oc_requests SET resolved_by_id = NULL WHERE resolved_by_id = ?'),
+    remove('UPDATE audit_logs SET user_id = NULL WHERE user_id = ?'),
+    remove('DELETE FROM users WHERE id = ?')
+  ]);
+  disconnectUser(id);
+  await logAudit(req.user, 'Deleted Account', existing.username, `Role: ${existing.role}`);
+  broadcast('admin_update', { reason: 'user_deleted' });
   res.json({ ok: true });
 });
 

@@ -33,10 +33,9 @@ Save those two values somewhere safe for Step 3.
 3. Choose the **Free** plan and confirm:
    - **Build Command:** `npm install`
    - **Start Command:** `npm start`
-4. Scroll to **Environment Variables** and add these 3 items:
+4. Scroll to **Environment Variables** and add these 2 items:
    - `TURSO_DATABASE_URL` = the `libsql://...` URL from Step 1
    - `TURSO_AUTH_TOKEN` = the token from Step 1
-   - `SHOW_DEMO_ACCOUNTS` = `true` (change to `false` right before your conference so the sample password buttons are hidden!)
 5. Click **Create Web Service**.
 
 In about 1 minute, Render gives you a real link like:
@@ -50,5 +49,5 @@ Share that link with your chairs, Secretariat, and OC Logistics team! Phones can
 
 - **Sleep mode:** If nobody uses Munora for 15 minutes, Render pauses it to stay free. The next person to open the link waits ~30 to 50 seconds for it to wake up. **Your data is completely safe in Turso.**
 - **During the conference:** Since chairs and OC keep using it, it stays awake automatically!
-- **Before conference day:** Log in as `admin` (`Admin2026!`), create your real committee and chair accounts, disable or change sample passwords, and set `SHOW_DEMO_ACCOUNTS` to `false` on Render.
+- **Before conference day:** Sign in as `admin`, change the password with Edit, then create your committees and accounts.
 - **Backup anytime:** Click **Download Backup** in the Admin Panel to save a full JSON copy onto your laptop.

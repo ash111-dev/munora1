@@ -19,48 +19,9 @@ const PORTAL_INFO = {
   }
 };
 
-const DEMO_CREDENTIAL_GROUPS = [
-  {
-    portal: 'eb',
-    title: 'UNSC Chair (Aarav Sharma)',
-    username: 'chair.unsc',
-    pass: 'Munora2026!',
-    note: 'Opens UNSC directly'
-  },
-  {
-    portal: 'eb',
-    title: 'UNHRC Chair (Rohan Thapa)',
-    username: 'chair.unhrc',
-    pass: 'Munora2026!',
-    note: 'Opens UNHRC directly'
-  },
-  {
-    portal: 'oc',
-    title: 'OC Logistics Lead (Suman Rai)',
-    username: 'oc.logistics1',
-    pass: 'Logistics2026!',
-    note: 'Messaging only'
-  },
-  {
-    portal: 'admin',
-    title: 'Head of IT (Priya Gurung)',
-    username: 'admin',
-    pass: 'Admin2026!',
-    note: 'Full Admin Panel'
-  },
-  {
-    portal: 'admin',
-    title: 'Secretary-General (Daniel Koirala)',
-    username: 'secgen',
-    pass: 'SecGen2026!',
-    note: 'Full Oversight'
-  }
-];
-
-export function renderLogin(container, { onLogin, showDemoAccounts = true }) {
+export function renderLogin(container, { onLogin }) {
   let activePortal = 'eb';
   let errorMessage = '';
-  let showDemo = showDemoAccounts;
 
   function draw() {
     const info = PORTAL_INFO[activePortal];
@@ -101,9 +62,6 @@ export function renderLogin(container, { onLogin, showDemoAccounts = true }) {
             </div>
           </div>
 
-          <div class="login-local-note">
-            <strong>Local-first storage:</strong> All conference records are saved directly inside the local SQLite database file on the host computer (<code>data/munora.sqlite</code>), with no external cloud dependency.
-          </div>
         </aside>
 
         <main class="login-panel-wrap">
@@ -143,7 +101,7 @@ export function renderLogin(container, { onLogin, showDemoAccounts = true }) {
                   name="username"
                   type="text"
                   class="input"
-                  placeholder="e.g. chair.unsc"
+                  placeholder="Your username"
                   autocomplete="username"
                   required
                 >
@@ -165,32 +123,6 @@ export function renderLogin(container, { onLogin, showDemoAccounts = true }) {
               </button>
             </form>
 
-            ${showDemoAccounts ? `
-              <div class="demo-box">
-                <button type="button" class="demo-toggle" id="demo-toggle-btn">
-                  ${showDemo ? 'Hide sample conference accounts' : 'Show sample conference accounts'}
-                </button>
-                ${showDemo ? `
-                  <div class="demo-list">
-                    ${DEMO_CREDENTIAL_GROUPS.map((acc) => `
-                      <button
-                        type="button"
-                        class="demo-item"
-                        data-fill-portal="${acc.portal}"
-                        data-fill-user="${acc.username}"
-                        data-fill-pass="${acc.pass}"
-                      >
-                        <div>
-                          <strong>${esc(acc.title)}</strong>
-                          <span>${esc(acc.username)} / ${esc(acc.pass)}</span>
-                        </div>
-                        <span class="badge ${acc.portal === 'oc' ? 'badge-amber' : acc.portal === 'admin' ? 'badge-navy' : 'badge-green'}">${esc(acc.note)}</span>
-                      </button>
-                    `).join('')}
-                  </div>
-                ` : ''}
-              </div>
-            ` : ''}
           </div>
         </main>
       </div>
@@ -201,29 +133,6 @@ export function renderLogin(container, { onLogin, showDemoAccounts = true }) {
         activePortal = btn.dataset.portal;
         errorMessage = '';
         draw();
-      });
-    });
-
-    const demoToggleBtn = container.querySelector('#demo-toggle-btn');
-    if (demoToggleBtn) {
-      demoToggleBtn.addEventListener('click', () => {
-        showDemo = !showDemo;
-        draw();
-      });
-    }
-
-    container.querySelectorAll('[data-fill-user]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        activePortal = btn.dataset.fillPortal;
-        errorMessage = '';
-        draw();
-        const u = container.querySelector('#login-username');
-        const p = container.querySelector('#login-password');
-        if (u && p) {
-          u.value = btn.dataset.fillUser;
-          p.value = btn.dataset.fillPass;
-          u.focus();
-        }
       });
     });
 
