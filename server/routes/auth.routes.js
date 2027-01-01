@@ -17,6 +17,11 @@ const {
 
 const router = express.Router();
 
+// Wrong-password counter per username and network address. It resets when the server restarts.
+const MAX_FAILURES = 5;
+const LOCK_MS = 5 * 60 * 1000;
+const failures = new Map();
+
 // POST /api/auth/login
 router.post('/login', async (req, res) => {
   const { username, password, portal } = req.body || {};
@@ -25,6 +30,13 @@ router.post('/login', async (req, res) => {
 
   if (!cleanUser || !cleanPass) {
     return res.status(400).json({ error: 'Please enter both your username and password.' });
+  }
+
+  const key = `${req.ip}|${cleanUser}`;
+  let attempt = failures.get(key);
+  if (attempt && Date.now() - attempt.last > LOCK_MS) attempt = undefined;
+  if (attempt && attempt.count >= MAX_FAILURES) {
+    return res.status(429).json({ error: 'Too many wrong attempts. Please wait 5 minutes and try again.' });
   }
 
   const row = await get(
@@ -36,8 +48,11 @@ router.post('/login', async (req, res) => {
   );
 
   if (!row || !row.is_active || !verifyPassword(cleanPass, row.password_hash)) {
+    failures.set(key, { count: (attempt ? attempt.count : 0) + 1, last: Date.now() });
     return res.status(401).json({ error: 'Invalid username or password.' });
   }
+
+  failures.delete(key);
 
   if (portal === 'oc' && !OC_ROLES.has(row.role)) {
     return res.status(403).json({

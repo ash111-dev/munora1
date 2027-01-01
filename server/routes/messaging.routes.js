@@ -106,12 +106,12 @@ router.get('/channels/:channelId/messages', async (req, res) => {
      JOIN users u ON u.id = m.sender_id
      LEFT JOIN committees c ON c.id = u.committee_id
      WHERE m.channel_id = ?
-     ORDER BY m.id ASC
+     ORDER BY m.id DESC
      LIMIT 200`,
     [channelId]
   );
 
-  res.json({ channel, messages });
+  res.json({ channel, messages: messages.reverse() });
 });
 
 router.post('/channels/:channelId/messages', async (req, res) => {
@@ -165,12 +165,12 @@ router.get('/dm/:userId/messages', async (req, res) => {
      LEFT JOIN committees c ON c.id = u.committee_id
      WHERE m.channel_id IS NULL
        AND ((m.sender_id = ? AND m.recipient_id = ?) OR (m.sender_id = ? AND m.recipient_id = ?))
-     ORDER BY m.id ASC
+     ORDER BY m.id DESC
      LIMIT 200`,
     [req.user.id, partnerId, partnerId, req.user.id]
   );
 
-  res.json({ partner, messages });
+  res.json({ partner, messages: messages.reverse() });
 });
 
 router.post('/dm/:userId/messages', async (req, res) => {
@@ -257,6 +257,9 @@ router.post('/requests', async (req, res) => {
 });
 
 router.patch('/requests/:id', async (req, res) => {
+  if (!isOC(req.user) && !isAdmin(req.user)) {
+    return res.status(403).json({ error: 'Only OC Logistics or the Secretariat can update room requests.' });
+  }
   const id = Number(req.params.id);
   const existing = await get('SELECT * FROM oc_requests WHERE id = ?', [id]);
   if (!existing) return res.status(404).json({ error: 'Request not found.' });

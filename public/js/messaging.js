@@ -177,6 +177,7 @@ export function createMessagingView(container, { user, onUnreadCountChange }) {
   function render() {
     if (state.destroyed) return;
     const isOc = user.role === 'oc_logistics';
+    const canHandleRequests = ['oc_logistics', 'admin', 'secretariat'].includes(user.role);
     const activeRequests = state.requests.filter((r) => r.status === 'Open' || r.status === 'Acknowledged');
     const grouped = groupDirectory(state.directory);
 
@@ -211,7 +212,7 @@ export function createMessagingView(container, { user, onUnreadCountChange }) {
                   ${r.committee_code ? `${esc(r.committee_code)} | ` : ''}${esc(r.room)} | By ${esc(r.requested_by_name)}
                 </div>
                 ${r.note ? `<div style="font-size:13px;color:var(--ink-secondary);">${esc(r.note)}</div>` : ''}
-                <div style="display:flex;gap:6px;margin-top:4px;">
+                <div style="display:${canHandleRequests ? 'flex' : 'none'};gap:6px;margin-top:4px;">
                   ${r.status === 'Open' ? `
                     <button type="button" class="btn btn-secondary btn-sm" data-req-action="acknowledge" data-req-id="${r.id}">Acknowledge</button>
                   ` : ''}

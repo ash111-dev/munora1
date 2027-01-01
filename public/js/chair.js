@@ -17,8 +17,74 @@ export function createChairView(container, { user, committeeId = null, onBackToA
     caucusRunning: false,
     caucusRemaining: 0,
     caucusSpeakerRemaining: 0,
-    caucusId: null
+    caucusId: null,
+    lastTick: Date.now(),
+    notesDraft: null
   };
+
+  const TIMER_KEYS = ['speakerRunning', 'speakerRemaining', 'speakerTotal', 'speakerTargetId',
+    'caucusRunning', 'caucusRemaining', 'caucusSpeakerRemaining', 'caucusId'];
+  let notesTimer = null;
+
+  // Timers are kept in this browser, so leaving the desk or refreshing does not restart them.
+  function saveTimers() {
+    if (!state.data) return;
+    const saved = { at: state.lastTick };
+    for (const k of TIMER_KEYS) saved[k] = state[k];
+    try {
+      localStorage.setItem(`munora-timers-${state.data.committee.id}`, JSON.stringify(saved));
+    } catch (_) {
+      // Storage can be unavailable (private mode); timers then last only while the desk is open.
+    }
+  }
+
+  function restoreTimers(id) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(`munora-timers-${id}`));
+      if (!saved) return;
+      for (const k of TIMER_KEYS) state[k] = saved[k];
+      state.lastTick = saved.at;
+      advanceTimers();
+    } catch (_) {
+      // Ignore unreadable saved timers
+    }
+  }
+
+  // Count down by real elapsed time, because background tabs run intervals late.
+  function advanceTimers() {
+    const passed = Math.floor((Date.now() - state.lastTick + 100) / 1000);
+    if (passed < 1) return;
+    state.lastTick += passed * 1000;
+    if (state.speakerRunning) {
+      state.speakerRemaining = Math.max(0, state.speakerRemaining - passed);
+      if (state.speakerRemaining === 0) {
+        state.speakerRunning = false;
+        showToast('Speaking time has elapsed.', 'info');
+      }
+    }
+    if (state.caucusRunning) {
+      state.caucusRemaining = Math.max(0, state.caucusRemaining - passed);
+      state.caucusSpeakerRemaining = Math.max(0, state.caucusSpeakerRemaining - passed);
+      if (state.caucusRemaining === 0) {
+        state.caucusRunning = false;
+        showToast('Caucus time has elapsed.', 'info');
+      }
+    }
+  }
+
+  // 3. notes save themselves shortly after typing stops
+  async function saveNotes() {
+    clearTimeout(notesTimer);
+    const notes = state.notesDraft;
+    if (notes === null || !state.data) return;
+    try {
+      await api.patch(`/api/committees/${state.data.committee.id}/notes`, { notes });
+      state.data.committee.notes = notes;
+      if (state.notesDraft === notes) state.notesDraft = null;
+    } catch (err) {
+      showToast(`Notes not saved yet: ${err.message}`, 'error');
+    }
+  }
 
   let tickInterval = null;
 
@@ -27,6 +93,7 @@ export function createChairView(container, { user, committeeId = null, onBackToA
       const url = committeeId ? `/api/committees/${committeeId}` : '/api/committees/mine';
       const data = await api.get(url);
       if (state.destroyed) return;
+      if (!state.data) restoreTimers(data.committee.id);
       state.data = data;
 
       // Keep speaker timer aligned with top speaker in queue
@@ -87,28 +154,10 @@ export function createChairView(container, { user, committeeId = null, onBackToA
         sessionEl.textContent = formatClock(getSessionElapsedSeconds());
       }
 
-      // Speaker countdown
-      if (state.speakerRunning && state.speakerRemaining > 0) {
-        state.speakerRemaining -= 1;
-        if (state.speakerRemaining === 0) {
-          state.speakerRunning = false;
-          showToast('Speaking time has elapsed.', 'info');
-        }
-        updateSpeakerClockDom();
-      }
-
-      // Caucus countdown
-      if (state.caucusRunning && state.caucusRemaining > 0) {
-        state.caucusRemaining -= 1;
-        if (state.caucusSpeakerRemaining > 0) {
-          state.caucusSpeakerRemaining -= 1;
-        }
-        if (state.caucusRemaining === 0) {
-          state.caucusRunning = false;
-          showToast('Caucus time has elapsed.', 'info');
-        }
-        updateCaucusClockDom();
-      }
+      advanceTimers();
+      updateSpeakerClockDom();
+      updateCaucusClockDom();
+      saveTimers();
     }, 1000);
   }
 
@@ -116,6 +165,7 @@ export function createChairView(container, { user, committeeId = null, onBackToA
     const clock = container.querySelector('#speaker-clock-digits');
     const bar = container.querySelector('#speaker-progress-bar');
     const btn = container.querySelector('#speaker-toggle-btn');
+    saveTimers();
     if (clock) {
       clock.textContent = formatClock(state.speakerRemaining);
       clock.classList.toggle('warning', state.speakerRemaining <= 15 && state.speakerRemaining > 5);
@@ -136,6 +186,7 @@ export function createChairView(container, { user, committeeId = null, onBackToA
     const totalEl = container.querySelector('#caucus-total-digits');
     const spkEl = container.querySelector('#caucus-speaker-digits');
     const btn = container.querySelector('#caucus-toggle-btn');
+    saveTimers();
     if (totalEl) totalEl.textContent = formatClock(state.caucusRemaining);
     if (spkEl) spkEl.textContent = formatClock(state.caucusSpeakerRemaining);
     if (btn) btn.textContent = state.caucusRunning ? 'Pause Caucus' : 'Resume / Start';
@@ -532,7 +583,7 @@ export function createChairView(container, { user, committeeId = null, onBackToA
             </div>
             <button type="button" class="btn btn-primary btn-sm" id="save-notes-btn">Save Notes</button>
           </div>
-          <textarea id="chair-notes-textarea" class="textarea" style="min-height:170px;">${esc(committee.notes || '')}</textarea>
+          <textarea id="chair-notes-textarea" class="textarea" style="min-height:170px;">${esc(state.notesDraft ?? committee.notes ?? '')}</textarea>
         </div>
 
         <div class="card">
@@ -685,6 +736,7 @@ export function createChairView(container, { user, committeeId = null, onBackToA
     `;
 
     bindEvents();
+    saveTimers();
   }
 
   function bindEvents() {
@@ -985,17 +1037,20 @@ export function createChairView(container, { user, committeeId = null, onBackToA
     });
 
     // Notes & scoring bindings
+    const notesBox = container.querySelector('#chair-notes-textarea');
+    if (notesBox) {
+      notesBox.addEventListener('input', () => {
+        state.notesDraft = notesBox.value;
+        clearTimeout(notesTimer);
+        notesTimer = setTimeout(saveNotes, 800);
+      });
+    }
     const saveNotesBtn = container.querySelector('#save-notes-btn');
     if (saveNotesBtn) {
       saveNotesBtn.addEventListener('click', async () => {
-        const notes = container.querySelector('#chair-notes-textarea').value;
-        try {
-          await api.patch(`/api/committees/${cid}/notes`, { notes });
-          state.data.committee.notes = notes;
-          showToast('Session notes saved.', 'success');
-        } catch (err) {
-          showToast(err.message, 'error');
-        }
+        state.notesDraft = notesBox.value;
+        await saveNotes();
+        if (state.notesDraft === null) showToast('Session notes saved.', 'success');
       });
     }
     container.querySelectorAll('[data-save-score]').forEach((btn) => {
@@ -1022,6 +1077,8 @@ export function createChairView(container, { user, committeeId = null, onBackToA
 
   return {
     destroy() {
+      saveNotes();
+      saveTimers();
       state.destroyed = true;
       if (tickInterval) clearInterval(tickInterval);
     },
