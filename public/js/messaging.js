@@ -89,6 +89,13 @@ export function openQuickCallModal({ user, committees = [], onCreated = null }) 
   );
 }
 
+const CHANGE_WINDOW_MS = 5 * 60 * 1000;
+
+// When the 5 minute window for editing or deleting a message closes.
+function changeDeadline(message) {
+  return Date.parse(`${message.created_at.replace(' ', 'T')}Z`) + CHANGE_WINDOW_MS;
+}
+
 export function createMessagingView(container, { user, onUnreadCountChange }) {
   let state = {
     channels: [],
@@ -229,6 +236,25 @@ export function createMessagingView(container, { user, onUnreadCountChange }) {
     return groups;
   }
 
+  function messageActions(m, mine, isAlert) {
+    const moderator = state.selectedType === 'channel' && ['admin', 'secretariat'].includes(user.role);
+    const deadline = changeDeadline(m);
+    const recent = Date.now() < deadline;
+    const expires = `data-expires="${deadline}"`;
+    const edit = mine && !isAlert && recent
+      ? `<button type="button" class="btn btn-secondary btn-sm" ${expires} data-edit-msg="${m.id}">&#9998; Edit</button>` : '';
+    const del = moderator || (mine && recent)
+      ? `<button type="button" class="btn btn-danger btn-sm" ${moderator ? '' : expires} data-del-msg="${m.id}">&#10005; Delete</button>` : '';
+    return edit || del ? `<div class="msg-actions">${edit}${del}</div>` : '';
+  }
+
+  // Removes the buttons once their time is up, without redrawing the screen.
+  const expiryTimer = setInterval(() => {
+    container.querySelectorAll('[data-expires]').forEach((btn) => {
+      if (Date.now() >= Number(btn.dataset.expires)) btn.remove();
+    });
+  }, 5000);
+
   function render() {
     if (state.destroyed) return;
     const isOc = user.role === 'oc_logistics';
@@ -346,11 +372,9 @@ export function createMessagingView(container, { user, onUnreadCountChange }) {
                     <strong>${esc(m.sender_name)}</strong>
                     <span>${esc(m.sender_title || roleLabel(m.sender_role))}${m.sender_committee_code ? ` (${esc(m.sender_committee_code)})` : ''}</span>
                     <span>${esc(formatTimestamp(m.created_at))}${m.edited_at ? ' (edited)' : ''}</span>
-                    ${mine && !isAlert ? `<button type="button" class="msg-action" data-edit-msg="${m.id}">Edit</button>` : ''}
-                    ${mine || (state.selectedType === 'channel' && ['admin', 'secretariat'].includes(user.role))
-                      ? `<button type="button" class="msg-action" data-del-msg="${m.id}">Delete</button>` : ''}
                   </div>
                   <div class="msg-bubble">${esc(m.body)}</div>
+                  ${messageActions(m, mine, isAlert)}
                 </div>
               `;
             }).join('')}
@@ -475,6 +499,7 @@ export function createMessagingView(container, { user, onUnreadCountChange }) {
 
   return {
     destroy() {
+      clearInterval(expiryTimer);
       state.destroyed = true;
     },
     handleLiveEvent(eventName, payload) {

@@ -1712,12 +1712,12 @@ img {
   }
 }
 
-.msg-action {
-  background: none;
-  border: 0;
-  padding: 0 2px;
-  font: inherit;
-  color: var(--ink-muted);
-  text-decoration: underline;
-  cursor: pointer;
+.msg-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.msg-row.mine .msg-actions {
+  justify-content: flex-end;
 }

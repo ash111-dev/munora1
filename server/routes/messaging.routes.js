@@ -204,6 +204,12 @@ router.post('/dm/:userId/messages', async (req, res) => {
   res.status(201).json({ message: msg });
 });
 
+// People can change their own message for this long after sending it.
+const CHANGE_WINDOW_MS = 5 * 60 * 1000;
+// created_at is stored by SQLite in UTC without a zone marker.
+const isRecent = (message) => Date.now() - Date.parse(`${message.created_at.replace(' ', 'T')}Z`) <= CHANGE_WINDOW_MS;
+const TOO_LATE = 'Messages can only be edited or deleted within 5 minutes of sending.';
+
 // Finds a message the signed-in user is allowed to see, with its channel if it has one.
 async function findVisibleMessage(user, id) {
   const message = await get('SELECT * FROM messages WHERE id = ?', [id]);
@@ -230,6 +236,7 @@ router.patch('/messages/:id', async (req, res) => {
   if (found.message.sender_id !== req.user.id || found.message.message_type !== 'chat') {
     return res.status(403).json({ error: 'You can only edit your own messages.' });
   }
+  if (!isRecent(found.message)) return res.status(403).json({ error: TOO_LATE });
   const body = String((req.body && req.body.body) || '').trim();
   if (!body) return res.status(400).json({ error: 'Message cannot be empty.' });
 
@@ -244,9 +251,11 @@ router.delete('/messages/:id', async (req, res) => {
   if (!found) return res.status(404).json({ error: 'Message not found.' });
   const own = found.message.sender_id === req.user.id;
   // The admin and Secretary-General can also remove anyone's message from a channel.
-  if (!own && !(isAdmin(req.user) && found.channel)) {
+  const moderator = Boolean(isAdmin(req.user) && found.channel);
+  if (!own && !moderator) {
     return res.status(403).json({ error: 'You can only delete your own messages.' });
   }
+  if (!moderator && !isRecent(found.message)) return res.status(403).json({ error: TOO_LATE });
   await run('DELETE FROM messages WHERE id = ?', [found.message.id]);
   if (!own) await logAudit(req.user, 'Deleted Message', found.channel.name, `Message #${found.message.id}`);
   emitMessageChange(found, { deleted: true });
