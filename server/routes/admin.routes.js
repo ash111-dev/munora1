@@ -1,5 +1,6 @@
 const express = require('express');
 const { get, all, run, batch } = require('../db');
+const { clashingFields } = require('../conflicts');
 const { requireAuth, requireRole, hashPassword, sanitizeUser, logAudit } = require('../auth');
 const { getOnlineUserIds, broadcast, disconnectUser } = require('../events');
 
@@ -160,17 +161,29 @@ router.patch('/committees/:id', async (req, res) => {
     return res.status(409).json({ error: 'A committee with that code already exists.' });
   }
 
+  const next = {
+    code,
+    name,
+    agenda: text('agenda'),
+    room: text('room'),
+    total_sessions: b.total_sessions !== undefined ? clamp(b.total_sessions, 1, 20, 4) : existing.total_sessions,
+    default_speaking_time: b.default_speaking_time !== undefined ? clamp(b.default_speaking_time, 15, 600, 60) : existing.default_speaking_time
+  };
+  if (clashingFields(existing, b.base, next, Object.keys(next)).length) {
+    return res.status(409).json({ error: `Someone else changed ${existing.code} while you were editing it.`, conflict: true });
+  }
+
   await run(
     `UPDATE committees
      SET code = ?, name = ?, agenda = ?, room = ?, total_sessions = ?, default_speaking_time = ?, updated_at = datetime('now')
      WHERE id = ?`,
     [
-      code,
-      name,
-      text('agenda'),
-      text('room'),
-      b.total_sessions !== undefined ? clamp(b.total_sessions, 1, 20, 4) : existing.total_sessions,
-      b.default_speaking_time !== undefined ? clamp(b.default_speaking_time, 15, 600, 60) : existing.default_speaking_time,
+      next.code,
+      next.name,
+      next.agenda,
+      next.room,
+      next.total_sessions,
+      next.default_speaking_time,
       id
     ]
   );
@@ -193,6 +206,7 @@ router.delete('/committees/:id', async (req, res) => {
 
   const remove = (sql) => ({ sql, args: [id] });
   await batch([
+    remove('DELETE FROM committee_timers WHERE committee_id = ?'),
     remove('DELETE FROM speakers_list WHERE committee_id = ?'),
     remove('DELETE FROM delegates WHERE committee_id = ?'),
     remove('DELETE FROM caucuses WHERE committee_id = ?'),
@@ -279,6 +293,20 @@ router.patch('/users/:id', async (req, res) => {
   }
   if (await get('SELECT id FROM users WHERE LOWER(username) = ? AND id <> ?', [username, id])) {
     return res.status(409).json({ error: 'That username is already in use.' });
+  }
+
+  const next = {
+    username,
+    full_name: fullName,
+    role,
+    title: text('title') || ROLE_TITLES[role],
+    committee_id: finalCommitteeId,
+    is_active: isActive
+  };
+  // The accounts screen holds is_active as true/false; the database holds 1/0.
+  const base = b.base && { ...b.base, is_active: b.base.is_active === undefined ? undefined : Number(b.base.is_active) };
+  if (clashingFields(existing, base, next, Object.keys(next)).length) {
+    return res.status(409).json({ error: `Someone else changed ${existing.username} while you were editing it.`, conflict: true });
   }
 
   await run(

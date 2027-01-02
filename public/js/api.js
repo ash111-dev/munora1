@@ -21,6 +21,7 @@ export async function apiRequest(url, options = {}) {
   if (!res.ok) {
     const err = new Error((data && data.error) || `Request failed (${res.status})`);
     err.status = res.status;
+    err.data = data;
     throw err;
   }
   return data;
@@ -30,6 +31,7 @@ export const api = {
   get: (url) => apiRequest(url, { method: 'GET' }),
   post: (url, body) => apiRequest(url, { method: 'POST', body }),
   patch: (url, body) => apiRequest(url, { method: 'PATCH', body }),
+  put: (url, body) => apiRequest(url, { method: 'PUT', body }),
   del: (url) => apiRequest(url, { method: 'DELETE' })
 };
 

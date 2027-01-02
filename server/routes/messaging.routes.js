@@ -315,14 +315,16 @@ router.post('/requests', async (req, res) => {
 });
 
 router.patch('/requests/:id', async (req, res) => {
-  if (!isOC(req.user) && !isAdmin(req.user)) {
-    return res.status(403).json({ error: 'Only OC Logistics or the Secretariat can update room requests.' });
-  }
   const id = Number(req.params.id);
   const existing = await get('SELECT * FROM oc_requests WHERE id = ?', [id]);
   if (!existing) return res.status(404).json({ error: 'Request not found.' });
 
   const action = String((req.body && req.body.action) || '');
+  // The person who raised a request may close it; only logistics and the Secretariat can do more.
+  const ownResolve = action === 'resolve' && Number(existing.requested_by_id) === Number(req.user.id);
+  if (!isOC(req.user) && !isAdmin(req.user) && !ownResolve) {
+    return res.status(403).json({ error: 'Only OC Logistics, the Secretariat or the person who made the request can update it.' });
+  }
   if (action === 'acknowledge') {
     await run(
       "UPDATE oc_requests SET status = 'Acknowledged', acknowledged_by_id = ?, acknowledged_at = datetime('now') WHERE id = ?",

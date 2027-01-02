@@ -220,6 +220,22 @@ const SCHEMA_STATEMENTS = [
     details TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+  )`,
+
+  // One shared speaker and caucus timer per committee. "at" is when it was last set, in milliseconds.
+  `CREATE TABLE IF NOT EXISTS committee_timers (
+    committee_id INTEGER PRIMARY KEY,
+    state TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    FOREIGN KEY (committee_id) REFERENCES committees(id) ON DELETE CASCADE
+  )`,
+
+  // Wrong-password counter, kept here so a server restart does not clear a lockout.
+  `CREATE TABLE IF NOT EXISTS login_failures (
+    key TEXT PRIMARY KEY,
+    count INTEGER NOT NULL,
+    last INTEGER NOT NULL
   )`
 ];
 

@@ -296,8 +296,8 @@ export function createMessagingView(container, { user, onUnreadCountChange }) {
                   ${r.committee_code ? `${esc(r.committee_code)} | ` : ''}${esc(r.room)} | By ${esc(r.requested_by_name)}
                 </div>
                 ${r.note ? `<div style="font-size:13px;color:var(--ink-secondary);">${esc(r.note)}</div>` : ''}
-                <div style="display:${canHandleRequests ? 'flex' : 'none'};gap:6px;margin-top:4px;">
-                  ${r.status === 'Open' ? `
+                <div style="display:${canHandleRequests || Number(r.requested_by_id) === Number(user.id) ? 'flex' : 'none'};gap:6px;margin-top:4px;">
+                  ${r.status === 'Open' && canHandleRequests ? `
                     <button type="button" class="btn btn-secondary btn-sm" data-req-action="acknowledge" data-req-id="${r.id}">Acknowledge</button>
                   ` : ''}
                   <button type="button" class="btn btn-success btn-sm" data-req-action="resolve" data-req-id="${r.id}">Mark Resolved</button>

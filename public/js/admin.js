@@ -37,6 +37,20 @@ export function createAdminView(container, { user, onInspectCommittee }) {
       .catch((err) => showToast(err.message, 'error'));
   }
 
+  // "original" is what the form showed; the server refuses if someone changed it since.
+  async function saveEdit(url, payload, original) {
+    try {
+      await api.patch(url, { ...payload, base: original });
+    } catch (err) {
+      if (!err.data || !err.data.conflict) throw err;
+      if (!window.confirm(`${err.message}\n\nPress OK to replace their changes with yours, or Cancel to go back.`)) {
+        loadOverview();
+        throw new Error('Not saved. Close this form and open it again to see their changes.');
+      }
+      await api.patch(url, payload);
+    }
+  }
+
   function openCommitteeModal(committee = null) {
     openModal(
       committee ? `Edit ${committee.code}` : 'Create Committee',
@@ -96,7 +110,7 @@ export function createAdminView(container, { user, onInspectCommittee }) {
               total_sessions: Number(f.total_sessions.value),
               default_speaking_time: Number(f.default_speaking_time.value)
             };
-            if (committee) await api.patch(`/api/admin/committees/${committee.id}`, payload);
+            if (committee) await saveEdit(`/api/admin/committees/${committee.id}`, payload, committee);
             else await api.post('/api/admin/committees', payload);
             showToast(committee ? 'Committee updated.' : 'Committee and EB chat channel created.', 'success');
             close();
@@ -201,7 +215,7 @@ export function createAdminView(container, { user, onInspectCommittee }) {
             };
             if (account) {
               payload.is_active = f.is_active.value === '1';
-              await api.patch(`/api/admin/users/${account.id}`, payload);
+              await saveEdit(`/api/admin/users/${account.id}`, payload, account);
             } else {
               await api.post('/api/admin/users', payload);
             }
@@ -274,6 +288,7 @@ export function createAdminView(container, { user, onInspectCommittee }) {
             <div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto;padding-top:6px;">
               ${c.open_requests > 0 ? `<span class="badge badge-red">${c.open_requests} Open Call${c.open_requests > 1 ? 's' : ''}</span>` : '<span></span>'}
               <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <a class="btn btn-secondary btn-sm" style="text-decoration:none;" href="/api/committees/${c.id}/export.csv" download>Results</a>
                 <button type="button" class="btn btn-secondary btn-sm" data-edit-comm="${c.id}">Edit</button>
                 <button type="button" class="btn btn-danger btn-sm" data-del-comm="${c.id}">Delete</button>
                 <button type="button" class="btn btn-primary btn-sm" data-inspect-comm="${c.id}">Inspect Desk</button>

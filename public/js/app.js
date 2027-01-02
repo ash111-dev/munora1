@@ -237,6 +237,11 @@ function startAuthenticatedSession(user) {
         activeViewController.handleLiveEvent('committee_update', payload);
       }
     },
+    timer_update: (payload) => {
+      if (activeViewController && activeViewController.handleLiveEvent) {
+        activeViewController.handleLiveEvent('timer_update', payload);
+      }
+    },
     admin_update: (payload) => {
       if (activeViewController && activeViewController.handleLiveEvent) {
         activeViewController.handleLiveEvent('admin_update', payload);

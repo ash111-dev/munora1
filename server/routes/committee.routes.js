@@ -1,5 +1,6 @@
 const express = require('express');
-const { get, all, run } = require('../db');
+const { get, all, run, batch } = require('../db');
+const { clashingFields } = require('../conflicts');
 const { requireAuth, isAdmin, isEB, isOC, logAudit } = require('../auth');
 const { broadcast } = require('../events');
 
@@ -175,7 +176,23 @@ router.patch('/:id/notes', async (req, res) => {
     return res.status(403).json({ error: 'Access denied.' });
   }
   const notes = String((req.body && req.body.notes) || '');
-  await run("UPDATE committees SET notes = ?, updated_at = datetime('now') WHERE id = ?", [notes, id]);
+  const base = req.body && req.body.base;
+  const current = await get('SELECT notes FROM committees WHERE id = ?', [id]);
+  if (!current) return res.status(404).json({ error: 'Committee not found.' });
+  const clash = () => res.status(409).json({
+    error: 'Someone else changed these notes while you were typing.',
+    conflict: true,
+    current: { notes: current.notes }
+  });
+  if (clashingFields(current, { notes: base }, { notes }, ['notes']).length) return clash();
+  const result = await run(
+    "UPDATE committees SET notes = ?, updated_at = datetime('now') WHERE id = ? AND notes = ?",
+    [notes, id, current.notes]
+  );
+  if (!result.changes) {
+    current.notes = (await get('SELECT notes FROM committees WHERE id = ?', [id])).notes;
+    return clash();
+  }
   emitCommitteeUpdate(id, 'notes');
   res.json({ ok: true, notes });
 });
@@ -205,6 +222,134 @@ router.post('/:id/delegates', async (req, res) => {
   res.status(201).json(await getCommitteeSnapshot(id));
 });
 
+// Bulk import: one delegation per line, optionally "Country | Delegate name" (or a tab, as pasted from a spreadsheet).
+const MAX_BULK = 250;
+
+router.post('/:id/delegates/bulk', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!canAccessCommittee(req.user, id)) {
+    return res.status(403).json({ error: 'Access denied.' });
+  }
+  const committee = await get('SELECT session_number FROM committees WHERE id = ?', [id]);
+  if (!committee) return res.status(404).json({ error: 'Committee not found.' });
+  const b = req.body || {};
+  const attendance = ['Present and Voting', 'Present', 'Absent'].includes(b.attendance) ? b.attendance : 'Absent';
+  const lines = String(b.list || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return res.status(400).json({ error: 'Type or paste at least one country.' });
+  if (lines.length > MAX_BULK) {
+    return res.status(400).json({ error: `Import at most ${MAX_BULK} delegations at a time.` });
+  }
+
+  const rows = await all('SELECT country FROM delegates WHERE committee_id = ?', [id]);
+  const taken = new Set(rows.map((r) => r.country.toLowerCase()));
+  const fresh = [];
+  const skipped = [];
+  for (const line of lines) {
+    const [country, delegateName = ''] = line.split(/\||\t/).map((part) => part.trim());
+    if (!country) continue;
+    if (taken.has(country.toLowerCase())) {
+      skipped.push(country);
+      continue;
+    }
+    taken.add(country.toLowerCase());
+    fresh.push({ country, delegateName });
+  }
+
+  if (fresh.length) {
+    await batch(fresh.map((d) => ({
+      sql: 'INSERT OR IGNORE INTO delegates (committee_id, country, delegate_name, attendance) VALUES (?, ?, ?, ?)',
+      args: [id, d.country, d.delegateName, attendance]
+    })));
+    await addSessionLog(id, committee.session_number, req.user.full_name, 'Roll Call', `Imported ${fresh.length} delegations.`);
+    emitCommitteeUpdate(id, 'delegates');
+  }
+  res.status(201).json({ added: fresh.length, skipped, snapshot: await getCommitteeSnapshot(id) });
+});
+
+// Results as a spreadsheet file (CSV opens in Excel and Google Sheets).
+function csvCell(value) {
+  let text = String(value ?? '');
+  // A cell starting with these would run as a formula when the file is opened.
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+router.get('/:id/export.csv', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!canAccessCommittee(req.user, id)) {
+    return res.status(403).json({ error: 'Access denied.' });
+  }
+  const committee = await get('SELECT code FROM committees WHERE id = ?', [id]);
+  if (!committee) return res.status(404).json({ error: 'Committee not found.' });
+  const delegates = await all('SELECT * FROM delegates WHERE committee_id = ? ORDER BY country ASC', [id]);
+
+  const table = [[
+    'Country', 'Delegate', 'Attendance', 'Speeches', 'Speaking time (seconds)',
+    'Diplomacy', 'Content', 'Participation', 'Total (out of 30)', 'Remarks'
+  ]];
+  for (const d of delegates) {
+    table.push([
+      d.country, d.delegate_name, d.attendance, d.speeches_count, d.total_speaking_seconds,
+      d.score_diplomacy, d.score_content, d.score_participation,
+      d.score_diplomacy + d.score_content + d.score_participation, d.remarks
+    ]);
+  }
+  const fileName = `${committee.code.replace(/[^A-Za-z0-9_-]+/g, '-')}-results.csv`;
+  res.set('Content-Type', 'text/csv; charset=utf-8');
+  res.set('Content-Disposition', `attachment; filename="${fileName}"`);
+  res.set('Cache-Control', 'no-store');
+  // The leading mark tells Excel the file is UTF-8, so names with accents display correctly.
+  res.send(`\uFEFF${table.map((row) => row.map(csvCell).join(',')).join('\r\n')}\r\n`);
+});
+
+// Shared timers, so every desk of a committee shows the same countdown.
+router.get('/:id/timers', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!canAccessCommittee(req.user, id)) {
+    return res.status(403).json({ error: 'Access denied.' });
+  }
+  const row = await get('SELECT state, at, version FROM committee_timers WHERE committee_id = ?', [id]);
+  if (!row) return res.json({ version: 0, state: null });
+  res.json({ version: row.version, state: JSON.parse(row.state), age_ms: Math.max(0, Date.now() - row.at) });
+});
+
+router.put('/:id/timers', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!canAccessCommittee(req.user, id)) {
+    return res.status(403).json({ error: 'Access denied.' });
+  }
+  if (!(await get('SELECT id FROM committees WHERE id = ?', [id]))) {
+    return res.status(404).json({ error: 'Committee not found.' });
+  }
+  const b = req.body || {};
+  const s = b.state || {};
+  const seconds = (v) => Math.max(0, Math.min(7200, Math.floor(Number(v) || 0)));
+  const ref = (v) => (Number(v) > 0 ? Number(v) : null);
+  const state = {
+    speakerRunning: Boolean(s.speakerRunning),
+    speakerRemaining: seconds(s.speakerRemaining),
+    speakerTotal: seconds(s.speakerTotal),
+    speakerTargetId: ref(s.speakerTargetId),
+    caucusRunning: Boolean(s.caucusRunning),
+    caucusRemaining: seconds(s.caucusRemaining),
+    caucusSpeakerRemaining: seconds(s.caucusSpeakerRemaining),
+    caucusId: ref(s.caucusId)
+  };
+  const elapsed = Math.max(0, Math.min(2000, Number(b.elapsed_ms) || 0));
+  const row = await get(
+    `INSERT INTO committee_timers (committee_id, state, at) VALUES (?, ?, ?)
+     ON CONFLICT(committee_id) DO UPDATE SET state = excluded.state, at = excluded.at, version = version + 1
+     RETURNING version`,
+    [id, JSON.stringify(state), Date.now() - elapsed]
+  );
+  broadcast(
+    'timer_update',
+    { committee_id: id, version: row.version },
+    (user) => canAccessCommittee(user, id)
+  );
+  res.json({ version: row.version });
+});
+
 router.patch('/:id/delegates/:delegateId', async (req, res) => {
   const id = Number(req.params.id);
   const delegateId = Number(req.params.delegateId);
@@ -221,6 +366,16 @@ router.patch('/:id/delegates/:delegateId', async (req, res) => {
   const scoreCon = b.score_content !== undefined ? Math.max(0, Math.min(10, Number(b.score_content) || 0)) : existing.score_content;
   const scorePar = b.score_participation !== undefined ? Math.max(0, Math.min(10, Number(b.score_participation) || 0)) : existing.score_participation;
   const remarks = b.remarks !== undefined ? String(b.remarks) : existing.remarks;
+
+  const scores = ['score_diplomacy', 'score_content', 'score_participation', 'remarks'];
+  const next = { score_diplomacy: scoreDip, score_content: scoreCon, score_participation: scorePar, remarks };
+  if (clashingFields(existing, b.base, next, scores).length) {
+    return res.status(409).json({
+      error: `Someone else changed the evaluation for ${existing.country}.`,
+      conflict: true,
+      current: existing
+    });
+  }
 
   await run(
     `UPDATE delegates
@@ -406,6 +561,16 @@ router.patch('/:id/motions/:motionId', async (req, res) => {
   const votesFor = b.votes_for !== undefined ? Math.max(0, Number(b.votes_for) || 0) : existing.votes_for;
   const votesAgainst = b.votes_against !== undefined ? Math.max(0, Number(b.votes_against) || 0) : existing.votes_against;
   const votesAbstain = b.votes_abstain !== undefined ? Math.max(0, Number(b.votes_abstain) || 0) : existing.votes_abstain;
+
+  const votes = ['votes_for', 'votes_against', 'votes_abstain'];
+  const nextVotes = { votes_for: votesFor, votes_against: votesAgainst, votes_abstain: votesAbstain };
+  if (clashingFields(existing, b.base, nextVotes, votes).length) {
+    return res.status(409).json({
+      error: `Someone else changed the vote count for "${existing.title}".`,
+      conflict: true,
+      current: existing
+    });
+  }
 
   let status = b.status || existing.status;
   if (b.auto_tally) {

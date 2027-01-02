@@ -17,10 +17,9 @@ const {
 
 const router = express.Router();
 
-// Wrong-password counter per username and network address. It resets when the server restarts.
+// Wrong-password counter per username and network address, stored in the database.
 const MAX_FAILURES = 5;
 const LOCK_MS = 5 * 60 * 1000;
-const failures = new Map();
 
 // POST /api/auth/login
 router.post('/login', async (req, res) => {
@@ -33,9 +32,8 @@ router.post('/login', async (req, res) => {
   }
 
   const key = `${req.ip}|${cleanUser}`;
-  let attempt = failures.get(key);
-  if (attempt && Date.now() - attempt.last > LOCK_MS) attempt = undefined;
-  if (attempt && attempt.count >= MAX_FAILURES) {
+  const attempt = await get('SELECT count, last FROM login_failures WHERE key = ?', [key]);
+  if (attempt && attempt.count >= MAX_FAILURES && Date.now() - attempt.last <= LOCK_MS) {
     return res.status(429).json({ error: 'Too many wrong attempts. Please wait 5 minutes and try again.' });
   }
 
@@ -48,11 +46,17 @@ router.post('/login', async (req, res) => {
   );
 
   if (!row || !row.is_active || !verifyPassword(cleanPass, row.password_hash)) {
-    failures.set(key, { count: (attempt ? attempt.count : 0) + 1, last: Date.now() });
+    const now = Date.now();
+    await run('DELETE FROM login_failures WHERE last < ?', [now - LOCK_MS]);
+    await run(
+      `INSERT INTO login_failures (key, count, last) VALUES (?, 1, ?)
+       ON CONFLICT(key) DO UPDATE SET count = count + 1, last = excluded.last`,
+      [key, now]
+    );
     return res.status(401).json({ error: 'Invalid username or password.' });
   }
 
-  failures.delete(key);
+  await run('DELETE FROM login_failures WHERE key = ?', [key]);
 
   if (portal === 'oc' && !OC_ROLES.has(row.role)) {
     return res.status(403).json({
